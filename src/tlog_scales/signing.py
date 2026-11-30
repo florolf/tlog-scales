@@ -158,7 +158,7 @@ class VkeyVerifier(ABC):
 
     def verify_checkpoint(self, note: NoteSignature, cp: Checkpoint) -> None:
         if not self.vkey.match(note):
-            raise RuntimeError(f"verifier {self} doesn't match note signature {note}")
+            raise SignatureInvalid(f"verifier {self} doesn't match note signature {note}")
 
         self.verify(note.payload, cp)
 

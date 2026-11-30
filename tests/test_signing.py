@@ -221,7 +221,7 @@ class TestEd25519CosignatureSigner:
         b = Ed25519CosignatureSigner('example.com/b', b'b' * 32)
         cp = dummy_checkpoint()
 
-        with pytest.raises(RuntimeError, match="doesn't match note signature"):
+        with pytest.raises(SignatureInvalid, match="doesn't match note signature"):
             b.vkey.get_verifier().verify_checkpoint(a.sign(cp), cp)
 
 
