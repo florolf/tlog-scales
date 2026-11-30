@@ -156,7 +156,7 @@ class VkeyVerifier(ABC):
     def verify(self, signature: bytes, cp: Checkpoint) -> None:
         raise NotImplementedError
 
-    def verify_note(self, note: NoteSignature, cp: Checkpoint) -> None:
+    def verify_checkpoint(self, note: NoteSignature, cp: Checkpoint) -> None:
         if not self.vkey.match(note):
             raise RuntimeError(f"verifier {self} doesn't match note signature {note}")
 
@@ -323,7 +323,7 @@ class VkeySet:
 
             verifier = vkey.get_verifier()
             try:
-                verifier.verify_note(sig, cp)
+                verifier.verify_checkpoint(sig, cp)
                 valid.add((vkey, sig))
             except Exception as e:
                 logger.warning(f'verifying {sig} on {cp} and vkey {vkey} failed', exc_info=e)

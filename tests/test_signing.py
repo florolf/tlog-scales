@@ -53,7 +53,7 @@ class TestC2SPSignedNote:
         )
         cp  = typing.cast(Checkpoint, FakeCheckpoint('This is an example message.\n'))
 
-        vkey.get_verifier().verify_note(sig, cp)
+        vkey.get_verifier().verify_checkpoint(sig, cp)
 
     def test_parsing(self) -> None:
         parsed = Vkey.from_string(self.VKEY)
@@ -185,14 +185,14 @@ class TestEd25519CosignatureSigner:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
         cp = dummy_checkpoint()
 
-        signer.vkey.get_verifier().verify_note(signer.sign(cp), cp)
+        signer.vkey.get_verifier().verify_checkpoint(signer.sign(cp), cp)
 
     def test_rejects_other_checkpoint(self) -> None:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
         sig = signer.sign(dummy_checkpoint())
 
         with pytest.raises(SignatureInvalid):
-            signer.vkey.get_verifier().verify_note(sig, dummy_checkpoint(size=2))
+            signer.vkey.get_verifier().verify_checkpoint(sig, dummy_checkpoint(size=2))
 
     def test_signing_time_is_recoverable_from_the_note(self) -> None:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
@@ -214,7 +214,7 @@ class TestEd25519CosignatureSigner:
 
         parsed = NoteSignature.from_line(signer.sign(cp).serialize())
 
-        signer.vkey.get_verifier().verify_note(parsed, cp)
+        signer.vkey.get_verifier().verify_checkpoint(parsed, cp)
 
     def test_rejects_a_note_from_a_different_cosigner(self) -> None:
         a = Ed25519CosignatureSigner('example.com/a', bytes(32))
@@ -222,7 +222,7 @@ class TestEd25519CosignatureSigner:
         cp = dummy_checkpoint()
 
         with pytest.raises(RuntimeError, match="doesn't match note signature"):
-            b.vkey.get_verifier().verify_note(a.sign(cp), cp)
+            b.vkey.get_verifier().verify_checkpoint(a.sign(cp), cp)
 
 
 class TestMLDSA44Signer:
@@ -230,7 +230,7 @@ class TestMLDSA44Signer:
         signer = MLDSA44CosignatureSigner('example.com/mldsa44-signer', bytes(32))
         cp = dummy_checkpoint()
 
-        signer.vkey.get_verifier().verify_note(signer.sign(cp), cp)
+        signer.vkey.get_verifier().verify_checkpoint(signer.sign(cp), cp)
 
 
 class TestVkeySetVerification:

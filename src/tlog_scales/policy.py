@@ -203,7 +203,7 @@ class Policy:
         for timestamp in sorted(cosignatures.keys(), reverse=True):
             for name, verifier, signature in cosignatures[timestamp]:
                 try:
-                    verifier.verify_note(signature, cp)
+                    verifier.verify_checkpoint(signature, cp)
                 except Exception:
                     if strict:
                         raise
