@@ -16,27 +16,41 @@ from tlog_scales.signing import (
     Vkey,
     VkeySet,
 )
-from tlog_scales.tlog import Checkpoint
+from tlog_scales.tlog import Checkpoint, TreeHead
 from tlog_scales.utils import sha256
 
 
-class FakeCheckpoint:
+class FakeTreeHead:
     """
-    Fake checkpoint for shoehorning the c2sp.org/signed-note test vector into
-    our Checkpoint-only API. This works because the test vector uses plain
+    Fake tree head for shoehorning the c2sp.org/signed-note test vector into
+    our TreeHead-only API. This works because the test vector uses plain
     Ed25519 keys which means the verifier implementation only relies on
-    serialize_body() anyway.
+    serialize() anyway.
     """
 
     def __init__(self, body: str):
         self.body = body
 
-    def serialize_body(self) -> str:
+    def serialize(self) -> str:
         return self.body
 
 
-def dummy_checkpoint(origin: str = 'example.com/log', size: int = 1) -> Checkpoint:
-    return Checkpoint(origin, size, sha256(f'{origin} {size}'.encode()), [])
+def dummy_th(origin: str = 'example.com/log', size: int = 1) -> TreeHead:
+    return TreeHead(origin, size, sha256(f'{origin} {size}'.encode()))
+
+
+class TestTreeHead:
+    def test_serialize_roundtrip(self) -> None:
+        th = dummy_th()
+        assert TreeHead.from_text(th.serialize()) == th
+
+    def test_from_text_ignores_trailing_lines(self) -> None:
+        th = dummy_th()
+        assert TreeHead.from_text(th.serialize() + "\nsignature\n") == th
+
+    def test_from_text_rejects_truncated_input(self) -> None:
+        with pytest.raises(ValueError, match='tree head needs'):
+            TreeHead.from_text('example.com/log\n1\n')
 
 
 class TestC2SPSignedNote:
@@ -51,9 +65,9 @@ class TestC2SPSignedNote:
         sig = NoteSignature.from_line(
             '— example.com/foo Uw2QOkn8srV1yJGh2VYRlL1Tnagv1YEq6TfXppzi2ONncAlTgK7Ztg1ERYNZXsYjOBH3mFXmRKuwHjG1Yu72IneyaQM='
         )
-        cp  = typing.cast(Checkpoint, FakeCheckpoint('This is an example message.\n'))
+        th = typing.cast(TreeHead, FakeTreeHead('This is an example message.\n'))
 
-        vkey.get_verifier().verify_checkpoint(sig, cp)
+        vkey.get_verifier().verify(sig, th)
 
     def test_parsing(self) -> None:
         parsed = Vkey.from_string(self.VKEY)
@@ -141,7 +155,10 @@ U7WM79jrzyhGZ5/GUBTpM7NzwdyfFx61t3RovgcC4Ro=
             self.CHECKPOINT.verify(vkey)
 
     def test_real_checkpoint_clobbered(self) -> None:
-        cp2 = dataclasses.replace(self.CHECKPOINT, size=42)
+        cp2 = dataclasses.replace(
+            self.CHECKPOINT,
+            th=dataclasses.replace(self.CHECKPOINT.th, size=42),
+        )
 
         for vkey in self.VKEYS:
             with pytest.raises(SignatureInvalid):
@@ -152,9 +169,10 @@ U7WM79jrzyhGZ5/GUBTpM7NzwdyfFx61t3RovgcC4Ro=
         with pytest.raises(match='no signature matched'):
             self.CHECKPOINT.verify(vkey)
 
-    def test_make_signed_verifies(self) -> None:
+    def test_make_checkpoint_verifies(self) -> None:
         signer = PlainEd25519Signer('log', b'a'*32)
-        cp = Checkpoint.make_signed('example.com/log', 1, b'\x00' * 32, [signer])
+        th = TreeHead('example.com/log', 1, b'\x00' * 32)
+        cp = th.make_checkpoint([signer])
         cp.verify(signer.vkey)
 
 
@@ -175,7 +193,10 @@ YXAM0VmnrfvLaBCOOYSJhCaE5F10oGBOo+hkbDa1kng=
         self.CHECKPOINT.verify(self.VKEY)
 
     def test_verify_clobbered(self) -> None:
-        cp2 = dataclasses.replace(self.CHECKPOINT, size=42)
+        cp2 = dataclasses.replace(
+            self.CHECKPOINT,
+            th=dataclasses.replace(self.CHECKPOINT.th, size=42),
+        )
 
         with pytest.raises(SignatureInvalid):
             cp2.verify(self.VKEY)
@@ -183,22 +204,22 @@ YXAM0VmnrfvLaBCOOYSJhCaE5F10oGBOo+hkbDa1kng=
 class TestEd25519CosignatureSigner:
     def test_roundtrip(self) -> None:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
-        cp = dummy_checkpoint()
+        th = dummy_th()
 
-        signer.vkey.get_verifier().verify_checkpoint(signer.sign(cp), cp)
+        signer.vkey.get_verifier().verify(signer.sign(th), th)
 
     def test_rejects_other_checkpoint(self) -> None:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
-        sig = signer.sign(dummy_checkpoint())
+        sig = signer.sign(dummy_th())
 
         with pytest.raises(SignatureInvalid):
-            signer.vkey.get_verifier().verify_checkpoint(sig, dummy_checkpoint(size=2))
+            signer.vkey.get_verifier().verify(sig, dummy_th(size=2))
 
     def test_signing_time_is_recoverable_from_the_note(self) -> None:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
 
         with mock.patch('tlog_scales.signing.time.time', return_value=1761000000.9):
-            sig = signer.sign(dummy_checkpoint())
+            sig = signer.sign(dummy_th())
 
         assert Ed25519CosignatureVerifier.get_timestamp(sig.payload) == 1761000000
 
@@ -210,59 +231,59 @@ class TestEd25519CosignatureSigner:
 
     def test_survives_the_note_wire_format(self) -> None:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
-        cp = dummy_checkpoint()
+        th = dummy_th()
 
-        parsed = NoteSignature.from_line(signer.sign(cp).serialize())
+        parsed = NoteSignature.from_line(signer.sign(th).serialize())
 
-        signer.vkey.get_verifier().verify_checkpoint(parsed, cp)
+        signer.vkey.get_verifier().verify(parsed, th)
 
     def test_rejects_a_note_from_a_different_cosigner(self) -> None:
         a = Ed25519CosignatureSigner('example.com/a', bytes(32))
         b = Ed25519CosignatureSigner('example.com/b', b'b' * 32)
-        cp = dummy_checkpoint()
+        th = dummy_th()
 
         with pytest.raises(SignatureInvalid, match="doesn't match note signature"):
-            b.vkey.get_verifier().verify_checkpoint(a.sign(cp), cp)
+            b.vkey.get_verifier().verify(a.sign(th), th)
 
 
 class TestMLDSA44Signer:
     def test_roundtrip(self) -> None:
         signer = MLDSA44CosignatureSigner('example.com/mldsa44-signer', bytes(32))
-        cp = dummy_checkpoint()
+        th = dummy_th()
 
-        signer.vkey.get_verifier().verify_checkpoint(signer.sign(cp), cp)
+        signer.vkey.get_verifier().verify(signer.sign(th), th)
 
 
 class TestVkeySetVerification:
     def test_valid(self) -> None:
         a = PlainEd25519Signer('a', b'a'*32)
         b = PlainEd25519Signer('b', b'b'*32)
-        cp = dummy_checkpoint()
-        sig_a = a.sign(cp)
-        sig_b = b.sign(cp)
+        th = dummy_th()
+        sig_a = a.sign(th)
+        sig_b = b.sign(th)
 
-        valid = VkeySet(a.vkey, b.vkey).verify([sig_a, sig_b], cp)
+        valid = VkeySet(a.vkey, b.vkey).verify([sig_a, sig_b], th)
         assert valid == {(a.vkey, sig_a), (b.vkey, sig_b)}
 
     def test_skips_unknown_keys(self) -> None:
         a = PlainEd25519Signer('a', b'a'*32)
         b = PlainEd25519Signer('b', b'b'*32)
-        cp = dummy_checkpoint()
-        sig_a = a.sign(cp)
-        sig_b = b.sign(cp)
+        th = dummy_th()
+        sig_a = a.sign(th)
+        sig_b = b.sign(th)
 
-        valid = VkeySet(a.vkey).verify([sig_a, sig_b], cp)
+        valid = VkeySet(a.vkey).verify([sig_a, sig_b], th)
         assert valid == {(a.vkey, sig_a)}
 
     def test_rejects_bad_data(self) -> None:
         signer = PlainEd25519Signer('a', b'a'*32)
-        sig = signer.sign(dummy_checkpoint(size=1))
+        sig = signer.sign(dummy_th(size=1))
 
-        assert VkeySet(signer.vkey).verify([sig], dummy_checkpoint(size=2)) == set()
+        assert VkeySet(signer.vkey).verify([sig], dummy_th(size=2)) == set()
 
     def test_rejects_bad_sig(self) -> None:
         # Identity matches the known vkey, but the signature bytes are bogus
         signer = PlainEd25519Signer('a', b'a'*32)
         bad_sig = NoteSignature(signer.vkey.name, signer.vkey.key_id, b'\x00' * 64)
 
-        assert VkeySet(signer.vkey).verify([bad_sig], dummy_checkpoint()) == set()
+        assert VkeySet(signer.vkey).verify([bad_sig], dummy_th()) == set()

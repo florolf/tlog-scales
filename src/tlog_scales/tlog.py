@@ -1,28 +1,58 @@
-import dataclasses
-from dataclasses import dataclass
-from typing import Self
+from __future__ import annotations
 
-from . import signing
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Self
+
 from .utils import b64dec, b64enc, sha256
+
+if TYPE_CHECKING:
+    from . import signing
 
 
 @dataclass(frozen=True)
-class Checkpoint:
+class TreeHead:
     origin: str
     size: int
     root_hash: bytes
 
-    signatures: list[signing.NoteSignature]
+    def serialize(self) -> str:
+        return f"{self.origin}\n{self.size}\n{b64enc(self.root_hash)}\n"
+
+    @classmethod
+    def from_text(cls, text: str) -> Self:
+        lines = text.splitlines()
+        if len(lines) < 3:
+            raise ValueError('tree head needs origin, size and root hash')
+
+        return cls(lines[0], int(lines[1]), b64dec(lines[2]))
+
+    def make_checkpoint(self, signers: list[signing.CheckpointSigner]) -> Checkpoint:
+        return Checkpoint(self, tuple(signer.sign(self) for signer in signers))
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    th: TreeHead
+    signatures: tuple[signing.NoteSignature, ...]
+
+    @property
+    def origin(self) -> str:
+        return self.th.origin
+
+    @property
+    def size(self) -> int:
+        return self.th.size
+
+    @property
+    def root_hash(self) -> bytes:
+        return self.th.root_hash
 
     def __str__(self):
         signatures = [str(x) for x in self.signatures]
-        return f"Checkpoint(origin={self.origin}, size={self.size}, root_hash={self.root_hash.hex()}, signatures=[{','.join(signatures)}])"
-
-    def serialize_body(self) -> str:
-        return f"{self.origin}\n{self.size}\n{b64enc(self.root_hash)}\n"
+        return f"Checkpoint(th={self.th}, signatures=[{','.join(signatures)}])"
 
     def serialize(self) -> str:
-        checkpoint = self.serialize_body()
+        checkpoint = self.th.serialize()
         checkpoint += "\n"
         for sig in self.signatures:
             checkpoint += f'{sig.serialize()}\n'
@@ -31,31 +61,21 @@ class Checkpoint:
 
     @classmethod
     def from_text(cls, text: str) -> Self:
-        lines = text.splitlines()
+        from .signing import NoteSignature
 
-        origin = lines[0]
-        tree_size = int(lines[1])
-        root_hash = b64dec(lines[2])
-        signatures = [signing.NoteSignature.from_line(x) for x in lines[4:]]
+        th = TreeHead.from_text(text)
+
+        lines = text.splitlines()
+        signatures = tuple(NoteSignature.from_line(x) for x in lines[4:])
         if not signatures:
             raise ValueError('checkpoints need at least one signature')
 
-        return cls(origin, tree_size, root_hash, signatures)
-
-    @classmethod
-    def make_signed(cls, origin: str, size: int, root_hash: bytes, signers: list[signing.CheckpointSigner]) -> Self:
-        cp = cls(origin, size, root_hash, [])
-
-        signatures = []
-        for signer in signers:
-            signatures.append(signer.sign(cp))
-
-        return dataclasses.replace(cp, signatures=signatures)
+        return cls(th, signatures)
 
     def verify(self, vkey: signing.Vkey):
         for sig in self.signatures:
             if vkey.match(sig):
-                vkey.get_verifier().verify(sig.payload, self)
+                vkey.get_verifier().verify(sig, self.th)
                 return
 
         raise RuntimeError('no signature matched vkey')

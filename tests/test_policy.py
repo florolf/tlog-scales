@@ -15,7 +15,7 @@ from tlog_scales.signing import (
     SignatureInvalid,
     Vkey,
 )
-from tlog_scales.tlog import Checkpoint
+from tlog_scales.tlog import Checkpoint, TreeHead
 from tlog_scales.utils import sha256
 
 SIGSUM_TEST_2025_3 = '''\
@@ -81,7 +81,7 @@ def drop_cosignatures(cp: Checkpoint, policy: Policy, *witnesses: str) -> Checkp
         entity = policy.entities[witness]
         assert isinstance(entity, Vkey)
         drop.add(entity.identity())
-    sigs = [s for s in cp.signatures if (s.name, s.key_id) not in drop]
+    sigs = tuple(s for s in cp.signatures if (s.name, s.key_id) not in drop)
     return dataclasses.replace(cp, signatures=sigs)
 
 
@@ -89,9 +89,9 @@ def ed25519_witness(name: str) -> Ed25519CosignatureSigner:
     return Ed25519CosignatureSigner(name, Ed25519PrivateKey.generate())
 
 
-def cosign(signer: Ed25519CosignatureSigner | MLDSA44CosignatureSigner, cp: Checkpoint, timestamp: int) -> NoteSignature:
+def cosign(signer: Ed25519CosignatureSigner | MLDSA44CosignatureSigner, th: TreeHead, timestamp: int) -> NoteSignature:
     with mock.patch('tlog_scales.signing.time.time', return_value=timestamp):
-        return signer.sign(cp)
+        return signer.sign(th)
 
 
 def witness_lines(*signers: Ed25519CosignatureSigner | MLDSA44CosignatureSigner) -> str:
@@ -102,7 +102,7 @@ def sigsum_pubkey() -> str:
     return Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
 
 
-CP = Checkpoint('example.com/log', 42, sha256(b'root'), [])
+CP = Checkpoint(TreeHead('example.com/log', 42, sha256(b'root')), ())
 
 
 class TestParsing:
@@ -215,8 +215,8 @@ class TestQuorumRealWorld:
 def test_strict_rejects_invalid_cosignature() -> None:
     witness = ed25519_witness('example.com/witness')
     policy = Policy.from_text(witness_lines(witness) + f'quorum {witness.vkey.name}\n')
-    other = dataclasses.replace(CP, size=CP.size + 1)
-    cp = dataclasses.replace(CP, signatures=[cosign(witness, other, 1000)])
+    other = dataclasses.replace(CP.th, size=CP.size + 1)
+    cp = dataclasses.replace(CP, signatures=(cosign(witness, other, 1000),))
 
     with pytest.raises(SignatureInvalid):
         policy.check(cp, strict=True)
@@ -374,11 +374,11 @@ class TestQuorumTimestamps:
         a, b, c = (ed25519_witness(f'example.com/{n}') for n in 'abc')
         policy = Policy.from_text(witness_lines(a, b, c) + f'group q 2 {a.vkey.name} {b.vkey.name} {c.vkey.name}\nquorum q\n')
 
-        cp = dataclasses.replace(CP, signatures=[
-            cosign(a, CP, 1000),
-            cosign(b, CP, 2000),
-            cosign(c, CP, 3000),
-        ])
+        cp = dataclasses.replace(CP, signatures=(
+            cosign(a, CP.th, 1000),
+            cosign(b, CP.th, 2000),
+            cosign(c, CP.th, 3000),
+        ))
 
         # c alone (at 3000) is not enough, c+b (at 2000) is.
         assert policy.check(cp).timestamp == 2000
@@ -387,12 +387,12 @@ class TestQuorumTimestamps:
         a, b, c = (ed25519_witness(f'example.com/{n}') for n in 'abc')
         policy = Policy.from_text(witness_lines(a, b, c) + f'group q 2 {a.vkey.name} {b.vkey.name} {c.vkey.name}\nquorum q\n')
 
-        other = dataclasses.replace(CP, size=CP.size + 1)
-        cp = dataclasses.replace(CP, signatures=[
-            cosign(a, CP, 1000),
-            cosign(b, CP, 2000),
+        other = dataclasses.replace(CP.th, size=CP.size + 1)
+        cp = dataclasses.replace(CP, signatures=(
+            cosign(a, CP.th, 1000),
+            cosign(b, CP.th, 2000),
             cosign(c, other, 3000),  # valid signature, but not for this checkpoint
-        ])
+        ))
 
         assert policy.check(cp).timestamp == 1000
 
@@ -404,11 +404,11 @@ class TestQuorumTimestamps:
 
         policy = Policy.from_text(witness_lines(a) + f'quorum {a.vkey.name}\n')
 
-        cp = dataclasses.replace(CP, signatures=[
-            cosign(a, CP, 1000),
-            cosign(stranger, CP, 2000),
-            cosign(impostor, CP, 3000),
-        ])
+        cp = dataclasses.replace(CP, signatures=(
+            cosign(a, CP.th, 1000),
+            cosign(stranger, CP.th, 2000),
+            cosign(impostor, CP.th, 3000),
+        ))
         assert policy.check(cp).timestamp == 1000
 
         with pytest.raises(QuorumUnsatisfiedError):
@@ -419,7 +419,7 @@ class TestQuorumTimestamps:
         pq = MLDSA44CosignatureSigner('example.com/mldsa-witness', MLDSA44PrivateKey.generate())
         policy = Policy.from_text(witness_lines(ed, pq) + f'group q all {ed.vkey.name} {pq.vkey.name}\nquorum q\n')
 
-        cp = dataclasses.replace(CP, signatures=[cosign(ed, CP, 1000), cosign(pq, CP, 2000)])
+        cp = dataclasses.replace(CP, signatures=(cosign(ed, CP.th, 1000), cosign(pq, CP.th, 2000)))
         assert policy.check(cp).timestamp == 1000
 
         with pytest.raises(QuorumUnsatisfiedError):
@@ -431,7 +431,7 @@ class TestQuorumTimestamps:
 
         assert policy.check(CP).timestamp == 0
 
-        cp = dataclasses.replace(CP, signatures=[cosign(a, CP, 1000)])
+        cp = dataclasses.replace(CP, signatures=(cosign(a, CP.th, 1000),))
         assert policy.check(cp).timestamp == 1000
 
 

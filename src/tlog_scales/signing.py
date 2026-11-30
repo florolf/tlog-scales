@@ -5,7 +5,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, Self
+from typing import Protocol, Self
 
 import cryptography.exceptions
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -17,10 +17,8 @@ from cryptography.hazmat.primitives.asymmetric.mldsa import (
     MLDSA44PublicKey,
 )
 
+from .tlog import TreeHead
 from .utils import b64dec, b64enc, sha256
-
-if TYPE_CHECKING:
-    from .tlog import Checkpoint
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +55,7 @@ class NoteSignature:
         return cls(vkey.name, vkey.key_id, signature)
 
 
-def _mldsa44_signature_payload(signer: str, timestamp: int, cp: Checkpoint) -> bytes:
+def _mldsa44_signature_payload(signer: str, timestamp: int, th: TreeHead) -> bytes:
     data = bytearray()
 
     def append_u8_vector(payload: bytes) -> None:
@@ -68,10 +66,10 @@ def _mldsa44_signature_payload(signer: str, timestamp: int, cp: Checkpoint) -> b
     data += b'subtree/v1\n\0'
     append_u8_vector(signer.encode())
     data += timestamp.to_bytes(8)
-    append_u8_vector(cp.origin.encode())
+    append_u8_vector(th.origin.encode())
     data += (0).to_bytes(8) # start must be 0 for checkpoints
-    data += cp.size.to_bytes(8)
-    data += cp.root_hash
+    data += th.size.to_bytes(8)
+    data += th.root_hash
 
     return bytes(data)
 
@@ -79,7 +77,7 @@ def _mldsa44_signature_payload(signer: str, timestamp: int, cp: Checkpoint) -> b
 class CheckpointSigner(Protocol):
     vkey: Vkey
 
-    def sign(self, cp: Checkpoint) -> NoteSignature:
+    def sign(self, th: TreeHead) -> NoteSignature:
         ...
 
 
@@ -87,8 +85,8 @@ class DummySigner:
     def __init__(self, name: str = 'dummy', key_id: int | None = None):
         self.vkey = Vkey(name, key_id, 0, b'')
 
-    def sign(self, cp: Checkpoint) -> NoteSignature:
-        return NoteSignature.from_vkey_signature(self.vkey, sha256(cp.serialize_body().encode()))
+    def sign(self, th: TreeHead) -> NoteSignature:
+        return NoteSignature.from_vkey_signature(self.vkey, sha256(th.serialize().encode()))
 
 
 class FixedPayloadSigner:
@@ -96,7 +94,7 @@ class FixedPayloadSigner:
         self.vkey = vkey
         self.payload = payload
 
-    def sign(self, cp: Checkpoint) -> NoteSignature:
+    def sign(self, th: TreeHead) -> NoteSignature:
         return NoteSignature.from_vkey_signature(self.vkey, self.payload)
 
 
@@ -109,8 +107,8 @@ class PlainEd25519Signer:
 
         self.vkey = Vkey(name, None, 1, self.key.public_key().public_bytes_raw())
 
-    def sign(self, cp: Checkpoint) -> NoteSignature:
-        sig = self.key.sign(cp.serialize_body().encode())
+    def sign(self, th: TreeHead) -> NoteSignature:
+        sig = self.key.sign(th.serialize().encode())
         return NoteSignature.from_vkey_signature(self.vkey, sig)
 
 
@@ -123,9 +121,9 @@ class Ed25519CosignatureSigner:
 
         self.vkey = Vkey(name, None, 4, self.key.public_key().public_bytes_raw())
 
-    def sign(self, cp: Checkpoint) -> NoteSignature:
+    def sign(self, th: TreeHead) -> NoteSignature:
         now = int(time.time())
-        sig_payload = f"cosignature/v1\ntime {now}\n{cp.serialize_body()}".encode()
+        sig_payload = f"cosignature/v1\ntime {now}\n{th.serialize()}".encode()
         data = now.to_bytes(8) + self.key.sign(sig_payload)
         return NoteSignature.from_vkey_signature(self.vkey, data)
 
@@ -139,9 +137,9 @@ class MLDSA44CosignatureSigner:
 
         self.vkey = Vkey(name, None, 6, self.key.public_key().public_bytes_raw())
 
-    def sign(self, cp: Checkpoint) -> NoteSignature:
+    def sign(self, th: TreeHead) -> NoteSignature:
         now = int(time.time())
-        sig_payload = _mldsa44_signature_payload(self.vkey.name, now, cp)
+        sig_payload = _mldsa44_signature_payload(self.vkey.name, now, th)
         data = now.to_bytes(8) + self.key.sign(sig_payload)
         return NoteSignature.from_vkey_signature(self.vkey, data)
 
@@ -153,14 +151,14 @@ class VkeyVerifier(ABC):
         self.vkey = vkey
 
     @abstractmethod
-    def verify(self, signature: bytes, cp: Checkpoint) -> None:
+    def _verify(self, signature: bytes, th: TreeHead) -> None:
         raise NotImplementedError
 
-    def verify_checkpoint(self, note: NoteSignature, cp: Checkpoint) -> None:
+    def verify(self, note: NoteSignature, th: TreeHead) -> None:
         if not self.vkey.match(note):
             raise SignatureInvalid(f"verifier {self} doesn't match note signature {note}")
 
-        self.verify(note.payload, cp)
+        self._verify(note.payload, th)
 
 
 class PlainEd25519Verifier(VkeyVerifier):
@@ -173,8 +171,8 @@ class PlainEd25519Verifier(VkeyVerifier):
     def __str__(self) -> str:
         return f'PlainEd25519Verifier({self.vkey})'
 
-    def verify(self, signature: bytes, cp: Checkpoint) -> None:
-        data = cp.serialize_body().encode()
+    def _verify(self, signature: bytes, th: TreeHead) -> None:
+        data = th.serialize().encode()
         try:
             self.key.verify(signature, data)
         except cryptography.exceptions.InvalidSignature as e:
@@ -195,10 +193,10 @@ class Ed25519CosignatureVerifier(VkeyVerifier):
     def get_timestamp(signature: bytes) -> int:
         return int.from_bytes(signature[0:8])
 
-    def verify(self, signature: bytes, cp: Checkpoint):
+    def _verify(self, signature: bytes, th: TreeHead):
         timestamp = self.get_timestamp(signature)
         message = f'cosignature/v1\ntime {timestamp}\n'.encode()
-        message += cp.serialize_body().encode()
+        message += th.serialize().encode()
 
         try:
             self.key.verify(signature[8:], message)
@@ -221,11 +219,11 @@ class MLDSA44CosignatureVerifier(VkeyVerifier):
     def get_timestamp(signature: bytes) -> int:
         return int.from_bytes(signature[0:8])
 
-    def verify(self, signature: bytes, cp: Checkpoint):
+    def _verify(self, signature: bytes, th: TreeHead):
         data = _mldsa44_signature_payload(
             self.cosigner_name,
             self.get_timestamp(signature),
-            cp
+            th
         )
 
         try:
@@ -313,7 +311,7 @@ class VkeySet:
     def get(self, sig: NoteSignature) -> Vkey | None:
         return self.keys.get((sig.name, sig.key_id))
 
-    def verify(self, sigs: Iterable[NoteSignature], cp: Checkpoint) -> set[tuple[Vkey, NoteSignature]]:
+    def verify(self, sigs: Iterable[NoteSignature], th: TreeHead) -> set[tuple[Vkey, NoteSignature]]:
         valid = set()
 
         for sig in sigs:
@@ -323,9 +321,9 @@ class VkeySet:
 
             verifier = vkey.get_verifier()
             try:
-                verifier.verify_checkpoint(sig, cp)
+                verifier.verify(sig, th)
                 valid.add((vkey, sig))
             except Exception as e:
-                logger.warning(f'verifying {sig} on {cp} and vkey {vkey} failed', exc_info=e)
+                logger.warning(f'verifying {sig} on {th} and vkey {vkey} failed', exc_info=e)
 
         return valid
