@@ -429,9 +429,23 @@ class TestQuorumTimestamps:
         a = ed25519_witness('example.com/a')
         policy = Policy.from_text(witness_lines(a) + 'quorum none\n')
 
-        assert policy.check(CP).timestamp == 0
+        # Without any cosignatures, the current time is used.
+        with mock.patch('tlog_scales.policy.time.time', return_value=1761000000.9):
+            assert policy.check(CP).timestamp == 1761000000
 
         cp = dataclasses.replace(CP, signatures=(cosign(a, CP.th, 1000),))
+        assert policy.check(cp).timestamp == 1000
+
+    def test_quorum_none_ignores_invalid_cosignatures(self) -> None:
+        a = ed25519_witness('example.com/a')
+        policy = Policy.from_text(witness_lines(a) + 'quorum none\n')
+
+        other = dataclasses.replace(CP.th, size=CP.size + 1)
+        cp = dataclasses.replace(CP, signatures=(
+            cosign(a, CP.th, 1000),
+            cosign(a, other, 5000),  # valid signature, but not for this checkpoint
+        ))
+
         assert policy.check(cp).timestamp == 1000
 
 

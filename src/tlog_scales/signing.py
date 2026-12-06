@@ -55,6 +55,22 @@ class NoteSignature:
         return cls(vkey.name, vkey.key_id, signature)
 
 
+@dataclass(frozen=True)
+class VerifiedSignature:
+    vkey: Vkey
+    raw: NoteSignature
+
+
+@dataclass(frozen=True)
+class PlainSignature(VerifiedSignature):
+    pass
+
+
+@dataclass(frozen=True)
+class Cosignature(VerifiedSignature):
+    timestamp: int
+
+
 def _mldsa44_signature_payload(signer: str, timestamp: int, th: TreeHead) -> bytes:
     data = bytearray()
 
@@ -151,14 +167,14 @@ class VkeyVerifier(ABC):
         self.vkey = vkey
 
     @abstractmethod
-    def _verify(self, signature: bytes, th: TreeHead) -> None:
+    def _verify(self, note: NoteSignature, th: TreeHead) -> VerifiedSignature:
         raise NotImplementedError
 
-    def verify(self, note: NoteSignature, th: TreeHead) -> None:
+    def verify(self, note: NoteSignature, th: TreeHead) -> VerifiedSignature:
         if not self.vkey.match(note):
             raise SignatureInvalid(f"verifier {self} doesn't match note signature {note}")
 
-        self._verify(note.payload, th)
+        return self._verify(note, th)
 
 
 class PlainEd25519Verifier(VkeyVerifier):
@@ -171,12 +187,14 @@ class PlainEd25519Verifier(VkeyVerifier):
     def __str__(self) -> str:
         return f'PlainEd25519Verifier({self.vkey})'
 
-    def _verify(self, signature: bytes, th: TreeHead) -> None:
+    def _verify(self, note: NoteSignature, th: TreeHead) -> PlainSignature:
         data = th.serialize().encode()
         try:
-            self.key.verify(signature, data)
+            self.key.verify(note.payload, data)
         except cryptography.exceptions.InvalidSignature as e:
             raise SignatureInvalid from e
+
+        return PlainSignature(self.vkey, note)
 
 
 class Ed25519CosignatureVerifier(VkeyVerifier):
@@ -189,19 +207,17 @@ class Ed25519CosignatureVerifier(VkeyVerifier):
     def __str__(self) -> str:
         return f'Ed25519CosignatureVerifier({self.vkey})'
 
-    @staticmethod
-    def get_timestamp(signature: bytes) -> int:
-        return int.from_bytes(signature[0:8])
-
-    def _verify(self, signature: bytes, th: TreeHead):
-        timestamp = self.get_timestamp(signature)
+    def _verify(self, note: NoteSignature, th: TreeHead) -> Cosignature:
+        timestamp = int.from_bytes(note.payload[0:8])
         message = f'cosignature/v1\ntime {timestamp}\n'.encode()
         message += th.serialize().encode()
 
         try:
-            self.key.verify(signature[8:], message)
+            self.key.verify(note.payload[8:], message)
         except cryptography.exceptions.InvalidSignature as e:
             raise SignatureInvalid from e
+
+        return Cosignature(self.vkey, note, timestamp)
 
 
 class MLDSA44CosignatureVerifier(VkeyVerifier):
@@ -215,21 +231,16 @@ class MLDSA44CosignatureVerifier(VkeyVerifier):
     def __str__(self) -> str:
         return f'MLDSA44CosignatureVerifier({self.vkey})'
 
-    @staticmethod
-    def get_timestamp(signature: bytes) -> int:
-        return int.from_bytes(signature[0:8])
-
-    def _verify(self, signature: bytes, th: TreeHead):
-        data = _mldsa44_signature_payload(
-            self.cosigner_name,
-            self.get_timestamp(signature),
-            th
-        )
+    def _verify(self, note: NoteSignature, th: TreeHead) -> Cosignature:
+        timestamp = int.from_bytes(note.payload[0:8])
+        data = _mldsa44_signature_payload(self.cosigner_name, timestamp, th)
 
         try:
-            self.key.verify(signature[8:], data)
+            self.key.verify(note.payload[8:], data)
         except cryptography.exceptions.InvalidSignature as e:
             raise SignatureInvalid from e
+
+        return Cosignature(self.vkey, note, timestamp)
 
 
 CosignatureVerifier = Ed25519CosignatureVerifier | MLDSA44CosignatureVerifier
@@ -286,6 +297,9 @@ class Vkey:
     def match(self, signature: NoteSignature) -> bool:
         return self.key_id == signature.key_id and self.name == signature.name
 
+    def verify(self, note: NoteSignature, th: TreeHead) -> VerifiedSignature:
+        return self.get_verifier().verify(note, th)
+
     def get_verifier(self) -> VkeyVerifier:
         match self.sig_type:
             case 1:
@@ -311,7 +325,7 @@ class VkeySet:
     def get(self, sig: NoteSignature) -> Vkey | None:
         return self.keys.get((sig.name, sig.key_id))
 
-    def verify(self, sigs: Iterable[NoteSignature], th: TreeHead) -> set[tuple[Vkey, NoteSignature]]:
+    def verify(self, sigs: Iterable[NoteSignature], th: TreeHead) -> set[tuple[Vkey, VerifiedSignature]]:
         valid = set()
 
         for sig in sigs:
@@ -321,8 +335,8 @@ class VkeySet:
 
             verifier = vkey.get_verifier()
             try:
-                verifier.verify(sig, th)
-                valid.add((vkey, sig))
+                verified = verifier.verify(sig, th)
+                valid.add((vkey, verified))
             except Exception as e:
                 logger.warning(f'verifying {sig} on {th} and vkey {vkey} failed', exc_info=e)
 

@@ -1,7 +1,8 @@
+import time
 from collections import OrderedDict, defaultdict
 from typing import Self, cast
 
-from .signing import CosignatureVerifier, NoteSignature, Vkey
+from .signing import Cosignature, CosignatureVerifier, Vkey
 from .tlog import Checkpoint
 from .utils import sha256
 
@@ -182,34 +183,34 @@ class Policy:
         return '\n'.join(lines)
 
     def check(self, cp: Checkpoint, strict: bool = False) -> Quorum:
-        cosignatures: dict[int, set[tuple[str, CosignatureVerifier, NoteSignature]]] = defaultdict(set)
+        cosignatures: dict[int, set[tuple[str, Cosignature]]] = defaultdict(set)
         for signature in cp.signatures:
-            if (name := self.witness_names.get((signature.name, signature.key_id))) is not None:
-                witness = cast(Vkey, self.entities[name])
-                verifier = cast(CosignatureVerifier, witness.get_verifier())
-                timestamp = verifier.get_timestamp(signature.payload)
+            name = self.witness_names.get((signature.name, signature.key_id))
+            if name is None:
+                continue
 
-                cosignatures[timestamp].add((name, verifier, signature))
+            witness = cast(Vkey, self.entities[name])
+            try:
+                verified = witness.verify(signature, cp.th)
+            except Exception:
+                if strict:
+                    raise
+                continue
+
+            if not isinstance(verified, Cosignature):
+                raise TypeError(f'vkey verifier for {witness} did not produce a cosignature result')
+
+            cosignatures[verified.timestamp].add((name, verified))
 
         if self.entry_point is None:
             if cosignatures:
-                timestamp = max(cosignatures.keys())
+                return Quorum(max(cosignatures.keys()))
             else:
-                timestamp = 0
-
-            return Quorum(timestamp)
+                return Quorum(int(time.time()))
 
         good: set[str] = set()
         for timestamp in sorted(cosignatures.keys(), reverse=True):
-            for name, verifier, signature in cosignatures[timestamp]:
-                try:
-                    verifier.verify(signature, cp.th)
-                except Exception:
-                    if strict:
-                        raise
-                    else:
-                        continue
-
+            for name, _ in cosignatures[timestamp]:
                 good.add(name)
 
             # Because the input policy is already topologically sorted (you can

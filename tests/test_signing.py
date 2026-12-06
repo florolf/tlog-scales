@@ -7,11 +7,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from tlog_scales.signing import (
+    Cosignature,
     Ed25519CosignatureSigner,
-    Ed25519CosignatureVerifier,
     MLDSA44CosignatureSigner,
     NoteSignature,
     PlainEd25519Signer,
+    PlainSignature,
     SignatureInvalid,
     Vkey,
     VkeySet,
@@ -115,6 +116,16 @@ class TestVkey:
             Vkey('a', None, 0, b'\xaa' * 32).get_verifier()
 
 class TestEd25519Signer:
+    def test_verify_returns_plain_signature(self) -> None:
+        signer = PlainEd25519Signer('example.com/log', bytes(32))
+        th = dummy_th()
+
+        verified = signer.vkey.verify(signer.sign(th), th)
+
+        assert isinstance(verified, PlainSignature)
+        assert verified.vkey.name == signer.vkey.name
+        assert verified.vkey.key_id == signer.vkey.key_id
+
     def test_pyca_private_key(self):
         pyca_pk = cryptography.hazmat.primitives.serialization.load_ssh_private_key("""
 -----BEGIN OPENSSH PRIVATE KEY-----
@@ -206,7 +217,8 @@ class TestEd25519CosignatureSigner:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
         th = dummy_th()
 
-        signer.vkey.get_verifier().verify(signer.sign(th), th)
+        verified = signer.vkey.get_verifier().verify(signer.sign(th), th)
+        assert isinstance(verified, Cosignature)
 
     def test_rejects_other_checkpoint(self) -> None:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
@@ -217,11 +229,14 @@ class TestEd25519CosignatureSigner:
 
     def test_signing_time_is_recoverable_from_the_note(self) -> None:
         signer = Ed25519CosignatureSigner('example.com/cosigner', bytes(32))
+        th = dummy_th()
 
         with mock.patch('tlog_scales.signing.time.time', return_value=1761000000.9):
-            sig = signer.sign(dummy_th())
+            sig = signer.sign(th)
 
-        assert Ed25519CosignatureVerifier.get_timestamp(sig.payload) == 1761000000
+        verified = signer.vkey.get_verifier().verify(sig, th)
+        assert isinstance(verified, Cosignature)
+        assert verified.timestamp == 1761000000
 
     def test_accepts_a_key_object(self) -> None:
         key = Ed25519PrivateKey.from_private_bytes(bytes(32))
@@ -235,7 +250,8 @@ class TestEd25519CosignatureSigner:
 
         parsed = NoteSignature.from_line(signer.sign(th).serialize())
 
-        signer.vkey.get_verifier().verify(parsed, th)
+        verified = signer.vkey.get_verifier().verify(parsed, th)
+        assert isinstance(verified, Cosignature)
 
     def test_rejects_a_note_from_a_different_cosigner(self) -> None:
         a = Ed25519CosignatureSigner('example.com/a', bytes(32))
@@ -251,7 +267,8 @@ class TestMLDSA44Signer:
         signer = MLDSA44CosignatureSigner('example.com/mldsa44-signer', bytes(32))
         th = dummy_th()
 
-        signer.vkey.get_verifier().verify(signer.sign(th), th)
+        verified = signer.vkey.get_verifier().verify(signer.sign(th), th)
+        assert isinstance(verified, Cosignature)
 
 
 class TestVkeySetVerification:
@@ -263,7 +280,10 @@ class TestVkeySetVerification:
         sig_b = b.sign(th)
 
         valid = VkeySet(a.vkey, b.vkey).verify([sig_a, sig_b], th)
-        assert valid == {(a.vkey, sig_a), (b.vkey, sig_b)}
+        assert valid == {
+            (a.vkey, a.vkey.verify(sig_a, th)),
+            (b.vkey, b.vkey.verify(sig_b, th)),
+        }
 
     def test_skips_unknown_keys(self) -> None:
         a = PlainEd25519Signer('a', b'a'*32)
@@ -273,7 +293,7 @@ class TestVkeySetVerification:
         sig_b = b.sign(th)
 
         valid = VkeySet(a.vkey).verify([sig_a, sig_b], th)
-        assert valid == {(a.vkey, sig_a)}
+        assert valid == {(a.vkey, a.vkey.verify(sig_a, th))}
 
     def test_rejects_bad_data(self) -> None:
         signer = PlainEd25519Signer('a', b'a'*32)
