@@ -261,6 +261,8 @@ class Vkey:
         self.sig_type = sig_type
         self.pubkey = pubkey
 
+        self._verifier = None
+
     def __str__(self) -> str:
         return f'Vkey(name={self.name}, key_id={self.key_id:08x}, sig_type={self.sig_type}, pubkey={self.pubkey.hex()})'
 
@@ -301,15 +303,21 @@ class Vkey:
         return self.get_verifier().verify(note, th)
 
     def get_verifier(self) -> VkeyVerifier:
+        if self._verifier is not None:
+            return self._verifier
+
         match self.sig_type:
             case 1:
-                return PlainEd25519Verifier(self)
+                verifier = PlainEd25519Verifier(self)
             case 4:
-                return Ed25519CosignatureVerifier(self)
+                verifier = Ed25519CosignatureVerifier(self)
             case 6:
-                return MLDSA44CosignatureVerifier(self)
+                verifier = MLDSA44CosignatureVerifier(self)
             case _:
                 raise NotImplementedError(f'unsupported signature type {self.sig_type} for verification')
+
+        self._verifier = verifier
+        return verifier
 
 
 class VkeySet:
