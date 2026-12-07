@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self
 
@@ -34,6 +35,9 @@ class TreeHead:
 class Checkpoint:
     th: TreeHead
     signatures: tuple[signing.NoteSignature, ...]
+    verified: dict[signing.Vkey, signing.VerifiedSignature] = dataclasses.field(
+        default_factory=dict, init=False, compare=False
+    )
 
     @property
     def origin(self) -> str:
@@ -72,13 +76,29 @@ class Checkpoint:
 
         return cls(th, signatures)
 
-    def verify(self, vkey: signing.Vkey):
+    def _verify_one(self, vkey: signing.Vkey, sig: signing.NoteSignature) -> signing.VerifiedSignature:
+        verified = vkey.get_verifier().verify(sig, self.th)
+        self.verified[vkey] = verified
+        return verified
+
+    def try_verify(self, vkey: signing.Vkey) -> signing.VerifiedSignature | None:
+        if vkey in self.verified:
+            return self.verified[vkey]
+
         for sig in self.signatures:
             if vkey.match(sig):
-                vkey.get_verifier().verify(sig, self.th)
-                return
+                return self._verify_one(vkey, sig)
 
-        raise RuntimeError('no signature matched vkey')
+        return None
+
+    def verify(self, vkey: signing.Vkey) -> signing.VerifiedSignature:
+        from .signing import SignatureInvalid
+
+        verified = self.try_verify(vkey)
+        if verified is None:
+            raise SignatureInvalid(f'checkpoint is not signed by {vkey}')
+
+        return verified
 
 
 class ConsistencyProofInvalid(Exception):

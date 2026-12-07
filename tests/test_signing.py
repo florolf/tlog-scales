@@ -175,9 +175,13 @@ U7WM79jrzyhGZ5/GUBTpM7NzwdyfFx61t3RovgcC4Ro=
             with pytest.raises(SignatureInvalid):
                 cp2.verify(vkey)
 
-    def test_missing_key_fails(self) -> None:
+    def test_missing_key_try_verify_returns_none(self) -> None:
         vkey = Vkey.from_string('example.com/foo+530d903a+AekyeRrm56hApGFkyQR4ZCbV54Id2LKaANYcrnKv3U2k')
-        with pytest.raises(match='no signature matched'):
+        assert self.CHECKPOINT.try_verify(vkey) is None
+
+    def test_missing_key_verify_raises(self) -> None:
+        vkey = Vkey.from_string('example.com/foo+530d903a+AekyeRrm56hApGFkyQR4ZCbV54Id2LKaANYcrnKv3U2k')
+        with pytest.raises(SignatureInvalid, match='not signed by'):
             self.CHECKPOINT.verify(vkey)
 
     def test_make_checkpoint_verifies(self) -> None:
@@ -278,11 +282,17 @@ class TestVkeySetVerification:
         th = dummy_th()
         sig_a = a.sign(th)
         sig_b = b.sign(th)
+        cp = Checkpoint(th, (sig_a, sig_b))
 
-        valid = VkeySet(a.vkey, b.vkey).verify([sig_a, sig_b], th)
+        valid = VkeySet(a.vkey, b.vkey).verify(cp)
+
         assert valid == {
             (a.vkey, a.vkey.verify(sig_a, th)),
             (b.vkey, b.vkey.verify(sig_b, th)),
+        }
+        assert cp.verified == {
+            a.vkey: a.vkey.verify(sig_a, th),
+            b.vkey: b.vkey.verify(sig_b, th),
         }
 
     def test_skips_unknown_keys(self) -> None:
@@ -291,19 +301,26 @@ class TestVkeySetVerification:
         th = dummy_th()
         sig_a = a.sign(th)
         sig_b = b.sign(th)
+        cp = Checkpoint(th, (sig_a, sig_b))
 
-        valid = VkeySet(a.vkey).verify([sig_a, sig_b], th)
+        valid = VkeySet(a.vkey).verify(cp)
+
         assert valid == {(a.vkey, a.vkey.verify(sig_a, th))}
+        assert cp.verified == {a.vkey: a.vkey.verify(sig_a, th)}
 
     def test_rejects_bad_data(self) -> None:
         signer = PlainEd25519Signer('a', b'a'*32)
         sig = signer.sign(dummy_th(size=1))
+        cp = Checkpoint(dummy_th(size=2), (sig,))
 
-        assert VkeySet(signer.vkey).verify([sig], dummy_th(size=2)) == set()
+        assert VkeySet(signer.vkey).verify(cp) == set()
+        assert cp.verified == {}
 
     def test_rejects_bad_sig(self) -> None:
         # Identity matches the known vkey, but the signature bytes are bogus
         signer = PlainEd25519Signer('a', b'a'*32)
         bad_sig = NoteSignature(signer.vkey.name, signer.vkey.key_id, b'\x00' * 64)
+        cp = Checkpoint(dummy_th(), (bad_sig,))
 
-        assert VkeySet(signer.vkey).verify([bad_sig], dummy_th()) == set()
+        assert VkeySet(signer.vkey).verify(cp) == set()
+        assert cp.verified == {}

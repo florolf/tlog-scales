@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol, Self
 
@@ -17,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.mldsa import (
     MLDSA44PublicKey,
 )
 
-from .tlog import TreeHead
+from .tlog import Checkpoint, TreeHead
 from .utils import b64dec, b64enc, sha256
 
 logger = logging.getLogger(__name__)
@@ -333,19 +332,18 @@ class VkeySet:
     def get(self, sig: NoteSignature) -> Vkey | None:
         return self.keys.get((sig.name, sig.key_id))
 
-    def verify(self, sigs: Iterable[NoteSignature], th: TreeHead) -> set[tuple[Vkey, VerifiedSignature]]:
+    def verify(self, cp: Checkpoint) -> set[tuple[Vkey, VerifiedSignature]]:
         valid = set()
 
-        for sig in sigs:
+        for sig in cp.signatures:
             vkey = self.get(sig)
             if vkey is None:
                 continue
 
-            verifier = vkey.get_verifier()
             try:
-                verified = verifier.verify(sig, th)
+                verified = cp._verify_one(vkey, sig)
                 valid.add((vkey, verified))
             except Exception as e:
-                logger.warning(f'verifying {sig} on {th} and vkey {vkey} failed', exc_info=e)
+                logger.warning(f'verifying {sig} on {cp} and vkey {vkey} failed', exc_info=e)
 
         return valid

@@ -191,7 +191,7 @@ class Policy:
 
             witness = cast(Vkey, self.entities[name])
             try:
-                verified = witness.verify(signature, cp.th)
+                verified = cp._verify_one(witness, signature)
             except Exception:
                 if strict:
                     raise
