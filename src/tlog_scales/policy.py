@@ -17,10 +17,11 @@ class Quorum:
 
 
 class Policy:
-    def __init__(self, logs: list[tuple[Vkey, str|None]], entities: OrderedDict[str, Vkey | tuple[int, set[str]]], entry_point: str | None):
+    def __init__(self, logs: list[tuple[Vkey, str|None]], entities: OrderedDict[str, Vkey | tuple[int, set[str]]], entry_point: str | None, is_sigsum: bool = False):
         self.logs = logs
         self.entities = entities
         self.entry_point = entry_point
+        self.is_sigsum = is_sigsum
 
         self.witness_names: dict[tuple[str, int], str] = {}
         for name, entity in entities.items():
@@ -128,12 +129,12 @@ class Policy:
             raise ValueError('quorum not specified')
 
         if entry_point == 'none':
-            return cls(logs, entities, None)
+            return cls(logs, entities, None, is_sigsum=bool(is_sigsum))
         else:
             if entry_point not in entities:
                 raise ValueError(f'quorum entry point "{entry_point}" is unknown')
 
-            return cls(logs, entities, entry_point)
+            return cls(logs, entities, entry_point, is_sigsum=bool(is_sigsum))
 
     def serialize(self) -> str:
         lines = []
