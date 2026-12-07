@@ -6,7 +6,12 @@ import pytest
 from tlog_scales import tiles
 from tlog_scales.backend import LocalBackend
 from tlog_scales.reader import Tile, TilesReader
-from tlog_scales.signing import DummySigner
+from tlog_scales.signing import (
+    DummySigner,
+    FixedPayloadSigner,
+    PlainEd25519Signer,
+    SignatureInvalid,
+)
 from tlog_scales.utils import sha256
 from tlog_scales.writer import TilesWriter
 
@@ -48,6 +53,43 @@ class TestTilesReader:
         reader.set_size(1)
         with pytest.raises(RuntimeError, match="could not get tile"):
             reader._get_from_tile(0, 0, 0)
+
+    def test_checkpoint_verifies_with_vkey(self, tmp_path: Path) -> None:
+        signer = PlainEd25519Signer('example.com/test', b'a' * 32)
+
+        writer = TilesWriter(tmp_path, 'example.com/test', 0)
+        writer.add_leaf(b'hello')
+        writer.commit([signer])
+
+        reader = TilesReader(LocalBackend(tmp_path), signer.vkey)
+        cp = reader.get_checkpoint()
+
+        assert cp.size == 1
+        cp.verify(signer.vkey)
+
+    def test_checkpoint_rejects_unknown_vkey(self, tmp_path: Path) -> None:
+        signer = PlainEd25519Signer('example.com/test', b'a' * 32)
+        other = PlainEd25519Signer('example.com/other', b'b' * 32)
+
+        writer = TilesWriter(tmp_path, 'example.com/test', 0)
+        writer.add_leaf(b'hello')
+        writer.commit([signer])
+
+        reader = TilesReader(LocalBackend(tmp_path), other.vkey)
+        with pytest.raises(SignatureInvalid):
+            reader.get_checkpoint()
+
+    def test_checkpoint_rejects_bad_signature(self, tmp_path: Path) -> None:
+        signer = PlainEd25519Signer('example.com/test', b'a' * 32)
+        bad_signer = FixedPayloadSigner(signer.vkey, b'\x00' * 64)
+
+        writer = TilesWriter(tmp_path, 'example.com/test', 0)
+        writer.add_leaf(b'hello')
+        writer.commit([bad_signer])
+
+        reader = TilesReader(LocalBackend(tmp_path), signer.vkey)
+        with pytest.raises(SignatureInvalid):
+            reader.get_checkpoint()
 
     def test_root_hash_matches_checkpoint(self, populated_log: Callable[[int], Path]) -> None:
         root = populated_log(500)

@@ -3,6 +3,7 @@ from typing import Self
 
 from . import tiles
 from .backend import TilesBackend
+from .signing import Vkey
 from .tlog import Checkpoint, ConsistencyProof, InclusionProof
 from .utils import sha256
 
@@ -67,8 +68,9 @@ class TileCache:
 
 
 class TilesReader:
-    def __init__(self, backend: TilesBackend):
+    def __init__(self, backend: TilesBackend, key: Vkey | None = None):
         self.backend = backend
+        self.log_key = key
         self.size = None
         self.tile_cache = TileCache()
 
@@ -114,6 +116,9 @@ class TilesReader:
 
         cp_text = data.decode()
         cp = Checkpoint.from_text(cp_text)
+
+        if self.log_key is not None:
+            cp.verify(self.log_key)
 
         self.size = cp.size
 
