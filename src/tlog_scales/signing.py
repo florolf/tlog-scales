@@ -95,12 +95,12 @@ class CheckpointSigner(Protocol):
 
 
 class FixedPayloadSigner:
-    def __init__(self, vkey: Vkey, payload: bytes):
-        self.vkey = vkey
-        self.payload = payload
+    def __init__(self, sig: NoteSignature):
+        self.sig = sig
 
     def sign(self, th: TreeHead) -> NoteSignature:
-        return NoteSignature.from_vkey_signature(self.vkey, self.payload)
+        del th
+        return self.sig
 
 
 class PlainEd25519Signer:
