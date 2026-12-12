@@ -90,8 +90,6 @@ def _mldsa44_signature_payload(signer: str, timestamp: int, th: TreeHead) -> byt
 
 
 class CheckpointSigner(Protocol):
-    vkey: Vkey
-
     def sign(self, th: TreeHead) -> NoteSignature:
         ...
 
