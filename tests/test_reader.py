@@ -8,7 +8,6 @@ from tlog_scales import tiles
 from tlog_scales.backend import LocalBackend
 from tlog_scales.reader import Tile, TilesReader
 from tlog_scales.signing import (
-    FixedPayloadSigner,
     PlainEd25519Signer,
     SignatureInvalid,
 )
@@ -81,7 +80,7 @@ class TestTilesReader:
 
     def test_checkpoint_rejects_bad_signature(self, tmp_path: Path) -> None:
         signer = PlainEd25519Signer('example.com/test', b'a' * 32)
-        bad_signer = FixedPayloadSigner(signer.vkey, b'\x00' * 64)
+        bad_signer = DummySigner(signer.vkey.name, signer.vkey.key_id, 64)
 
         writer = TilesWriter(tmp_path, 'example.com/test', 0)
         writer.add_leaf(b'hello')
