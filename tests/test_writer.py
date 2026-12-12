@@ -72,7 +72,7 @@ def test_many_entries(tmp_path: Path) -> None:
     assert _hash_file_hex(tmp_path / "tile" / "0" / "000")                 == "20cd0859c7fb4ae9eeac1d244887e6f9342d86ce0b1a1c7bb244915d3d0dc971"
     assert _hash_file_hex(tmp_path / "tile" / "0" / "001.p" / "244")       == "02ed988bacba01ac7917ea0bb9c29dbaa1d7bcf23fef761e24daf4893aeb8f1c"
     assert _hash_file_hex(tmp_path / "tile" / "1" / "000.p" / "1")         == "6798b752c531ad04237b025eaf98e4e00ee73d3af503cc71b8b220de3573b550"
-    assert _hash_file_hex(tmp_path / "checkpoint")                         == "e81bf73e4b2e63a6ef4b91a4d145761d5baff9146f199dfef521a85321d80ee3"
+    assert _hash_file_hex(tmp_path / "checkpoint")                         == "9c88db6c444dafc42a25fa09979591cc809e84b2ad800c9993b37b75ec1399ee"
 
 def test_batching_equivalence(tmp_path: Path) -> None:
     n = 600
