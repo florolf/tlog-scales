@@ -2,8 +2,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from utils import DummySigner
 
-from tlog_scales.signing import DummySigner
 from tlog_scales.tlog import Checkpoint
 from tlog_scales.utils import sha256
 from tlog_scales.writer import TilesWriter

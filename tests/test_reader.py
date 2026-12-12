@@ -2,12 +2,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from utils import DummySigner
 
 from tlog_scales import tiles
 from tlog_scales.backend import LocalBackend
 from tlog_scales.reader import Tile, TilesReader
 from tlog_scales.signing import (
-    DummySigner,
     FixedPayloadSigner,
     PlainEd25519Signer,
     SignatureInvalid,
