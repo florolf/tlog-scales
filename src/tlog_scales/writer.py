@@ -144,7 +144,8 @@ class TilesWriter:
         self.reader.set_size(new_size)
         try:
             root_hash = self.reader.calculate_root_hash()
-            cp = tlog.Checkpoint.make_signed(self.origin, new_size, root_hash, signers)
+            th = tlog.TreeHead(self.origin, new_size, root_hash)
+            cp = th.make_checkpoint(signers)
             utils.atomic_write(self.root / "checkpoint", cp.serialize().encode())
         except Exception:
             self.reader.set_size(self.size)
