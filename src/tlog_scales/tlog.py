@@ -16,6 +16,10 @@ class TreeHead:
     size: int
     root_hash: bytes
 
+    def __post_init__(self) -> None:
+        if self.size < 0:
+            raise ValueError(f'tree size must be >= 0, got {self.size}')
+
     def serialize(self) -> str:
         return f"{self.origin}\n{self.size}\n{b64enc(self.root_hash)}\n"
 

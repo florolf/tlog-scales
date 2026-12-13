@@ -53,6 +53,10 @@ class TestTreeHead:
         with pytest.raises(ValueError, match='tree head needs'):
             TreeHead.from_text('example.com/log\n1\n')
 
+    def test_rejects_negative_size(self) -> None:
+        with pytest.raises(ValueError):
+            TreeHead.from_text(dummy_th().serialize().replace('\n1\n', '\n-1\n'))
+
 
 class TestC2SPSignedNote:
     """
